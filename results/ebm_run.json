@@ -1,0 +1,27 @@
+{
+  "model": "ebm",
+  "epochs": 2,
+  "train_images": 45000,
+  "validation_images": 5000,
+  "image_size": 32,
+  "batch_size": 64,
+  "device": "cpu",
+  "seconds": 666.52,
+  "seed": 0,
+  "learning_rate": 0.0001,
+  "final_metrics": {
+    "epoch": 2,
+    "train_loss": 0.000535001751669287,
+    "train_reg": 0.00033353032315310634,
+    "train_cdiv": 0.00020147142500222387,
+    "train_real": -0.0036977091141042447,
+    "train_fake": -0.0038991805351377643,
+    "val_cdiv": -0.4018173353581489,
+    "val_real": -0.01563011069157267,
+    "val_fake": 0.38618722293950336
+  },
+  "langevin_steps": 60,
+  "step_size": 10.0,
+  "noise_std": 0.005,
+  "alpha": 0.1
+}

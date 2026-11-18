@@ -55,3 +55,4 @@ def predict_image(model: AssignmentCNN, image: Image.Image):
         class_index = int(probabilities.argmax(dim=1).item())
     return {"class_id": class_index, "class_name": CLASSES[class_index],
             "confidence": round(float(probabilities[0, class_index]), 4)}
+

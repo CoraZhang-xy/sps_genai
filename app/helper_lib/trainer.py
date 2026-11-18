@@ -38,3 +38,60 @@ def train_gan(model, data_loader, criterion, optimizer, device="cpu", epochs=10)
                 progress.set_postfix({"D loss": f"{loss_discriminator.item():.4f}",
                                       "G loss": f"{loss_gen.item():.4f}"})
     return model
+
+
+
+def train_energy(model, train_loader, val_loader, optimizer, device, epochs, checkpoint_path):
+    history = []
+    for epoch in range(epochs):
+        model.reset_metrics()
+        for batch, (images, _) in enumerate(train_loader):
+            model.train_step(images.to(device), optimizer)
+            if (batch + 1) % 100 == 0:
+                print(f"EBM epoch {epoch+1}: batch {batch+1}/{len(train_loader)}", flush=True)
+        train_metrics = model.metrics()
+        model.reset_metrics()
+        for images, _ in val_loader:
+            val_metrics = model.test_step(images.to(device))
+        row = {'epoch': epoch + 1, **{'train_' + k: v for k, v in train_metrics.items()},
+               **{'val_' + k: v for k, v in val_metrics.items()}}
+        history.append(row)
+        torch.save({'model_state_dict': model.model.state_dict(), 'epoch': epoch + 1,
+                    'optimizer_state_dict': optimizer.state_dict(), 'metrics': row,
+                    'step_size': model.step_size, 'noise': model.noise}, checkpoint_path)
+        print(row, flush=True)
+    return history
+
+
+def train_diffusion(model, train_loader, val_loader, optimizer, loss_fn,
+                    device, epochs, checkpoint_path):
+    history = []
+    best_val_loss = float('inf')
+    for epoch in range(epochs):
+        total, count = 0.0, 0
+        model.train()
+        for batch, (images, _) in enumerate(train_loader):
+            loss = model.train_step(images.to(device), optimizer, loss_fn)
+            if (batch + 1) % 100 == 0:
+                print(f"Diffusion epoch {epoch+1}: batch {batch+1}/{len(train_loader)}", flush=True)
+            total += loss * images.size(0)
+            count += images.size(0)
+        train_loss = total / count
+        total, count = 0.0, 0
+        model.eval()
+        for images, _ in val_loader:
+            total += model.test_step(images.to(device), loss_fn) * images.size(0)
+            count += images.size(0)
+        row = {'epoch': epoch + 1, 'train_loss': train_loss, 'val_loss': total / count}
+        history.append(row)
+        checkpoint = {'epoch': epoch + 1, 'model_state_dict': model.network.state_dict(),
+                      'ema_model_state_dict': model.ema_network.state_dict(),
+                      'optimizer_state_dict': optimizer.state_dict(), **row,
+                      'normalizer_mean': model.normalizer_mean,
+                      'normalizer_std': model.normalizer_std}
+        torch.save(checkpoint, checkpoint_path)
+        if row['val_loss'] < best_val_loss:
+            best_val_loss = row['val_loss']
+            torch.save(checkpoint, checkpoint_path.with_name('cifar10_diffusion_best.pth'))
+        print(row, flush=True)
+    return history

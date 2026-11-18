@@ -23,3 +23,4 @@ def generate_samples(model, device, num_samples=10):
     plt.axis("off")
     plt.show()
     plt.close()
+

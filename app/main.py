@@ -87,3 +87,42 @@ def generate_digits(num_samples: int = Query(default=10, ge=1, le=100)):
     buffer = BytesIO()
     to_pil_image(grid).save(buffer, format="PNG")
     return Response(content=buffer.getvalue(), media_type="image/png")
+
+
+
+# Assignment 4: CIFAR-10 image generation.
+from app.image_models import load_image_model, generate_energy_images
+
+image_models = {}
+
+
+def image_response(images):
+    grid = make_grid(images.cpu(), nrow=5)
+    buffer = BytesIO()
+    to_pil_image(grid).save(buffer, format='PNG')
+    return Response(content=buffer.getvalue(), media_type='image/png')
+
+
+def get_image_model(name):
+    if name not in image_models:
+        try:
+            image_models[name] = load_image_model(name)
+        except FileNotFoundError as error:
+            raise HTTPException(status_code=503, detail=str(error))
+    return image_models[name]
+
+
+@app.get('/ebm/generate', response_class=Response,
+         responses={200: {'content': {'image/png': {}}}})
+def generate_ebm(num_samples: int = Query(default=10, ge=1, le=25),
+                 steps: int = Query(default=256, ge=1, le=1000)):
+    model = get_image_model('ebm')
+    return image_response(generate_energy_images(model, num_samples, steps))
+
+
+@app.get('/diffusion/generate', response_class=Response,
+         responses={200: {'content': {'image/png': {}}}})
+def generate_diffusion(num_samples: int = Query(default=10, ge=1, le=25),
+                       steps: int = Query(default=100, ge=1, le=1000)):
+    model = get_image_model('diffusion')
+    return image_response(model.generate(num_samples, steps, image_size=32))

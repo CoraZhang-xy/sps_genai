@@ -15,3 +15,4 @@ def load_gan():
     )
     model.eval()
     return model
+

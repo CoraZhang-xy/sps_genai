@@ -48,6 +48,14 @@ class GAN(nn.Module):
 
 
 def get_model(model_name):
+    from .energy import EnergyModel
+    from .diffusion import UNet, DiffusionModel, offset_cosine_diffusion_schedule
+
+    if model_name.upper() in {"EBM", "ENERGY"}:
+        return EnergyModel()
+    if model_name.upper() == "DIFFUSION":
+        return DiffusionModel(UNet(32, 3), offset_cosine_diffusion_schedule)
     if model_name.upper() == "GAN":
         return GAN()
     raise ValueError(f"Unknown model: {model_name}")
+

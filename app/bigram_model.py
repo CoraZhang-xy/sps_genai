@@ -46,3 +46,4 @@ class BigramModel:
 
     def generate_text(self, start_word, length):
         return generate_text(self.bigram_probs, start_word, length)
+
