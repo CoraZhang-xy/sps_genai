@@ -129,12 +129,12 @@ def generate_diffusion(num_samples: int = Query(default=10, ge=1, le=25),
     return image_response(model.generate(num_samples, steps, image_size=32))
 
 
-# Assignment 5: Generate an answer with the RL-post-trained GPT-2.
+# Assignment 5: Generate an answer with the RL-post-trained Practical GPT.
 
 
 class LLMRequest(BaseModel):
     start_word: str = Field(min_length=1, max_length=2000, pattern=r"\S")
-    length: int = Field(default=1, ge=1, le=128)
+    length: int = Field(default=12, ge=2, le=64)
 
 
 @app.post("/generate_with_llm")
