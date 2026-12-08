@@ -1,0 +1,6 @@
+{
+  "steps": 800,
+  "corpus_words": 254423,
+  "held_out_loss": 5.436910235881806,
+  "held_out_perplexity": 229.73127031340317
+}

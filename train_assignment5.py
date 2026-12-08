@@ -3,205 +3,94 @@ import json
 from pathlib import Path
 
 import torch
-import torch.nn.functional as F
-from torch.utils.data import DataLoader
-from transformers import AutoModelForCausalLM, AutoTokenizer
+from torch.distributions import Categorical
 
-from app.llm import follows_format, generate_tokens, question_prompt
+from app.llm import MODEL_DIR, PREFIX, encode_prompt, generate, load_checkpoint, next_logits
 
-MODEL_ID = "openai-community/gpt2"
-TRAIN_QUESTIONS = [
-    ("Is Paris the capital of France?", "Yes"),
-    ("Is Berlin the capital of France?", "No"),
-    ("Do plants need sunlight to grow?", "Yes"),
-    ("Do plants grow without any light?", "No"),
-    ("Is the Pacific Ocean larger than the Atlantic Ocean?", "Yes"),
-    ("Is the Pacific Ocean smaller than the Atlantic Ocean?", "No"),
-    ("Does a week have seven days?", "Yes"),
-    ("Does a week have ten days?", "No"),
-    ("Can water freeze?", "Yes"),
-    ("Can every bird fly?", "No"),
-    ("Do bees collect pollen?", "Yes"),
-    ("Is the Moon larger than Earth?", "No"),
-]
-
-TEST_QUESTIONS = [
-    ("Is Rome the capital of Italy?", "Yes"),
-    ("Can penguins fly?", "No"),
-    ("Does the Earth orbit the Sun?", "Yes"),
-    ("Is ice hotter than boiling water?", "No"),
-    ("Do dogs have four legs?", "Yes"),
-    ("Is five an even number?", "No"),
-]
+TRAIN_PROMPTS = (
+    "Who is Edmond Dantes?", "Where is the island?", "What did Mercedes say?",
+    "Why did the count leave?", "Who opened the door?", "What happened that morning?",
+    "Where did the ship go?", "What did the prisoner find?",
+)
+TEST_PROMPTS = (
+    "Where is Marseille?", "What was in the letter?", "Who arrived at the house?",
+    "What did the captain decide?", "Why did they wait?", "Who was on the ship?",
+)
 
 
-def load_rows(path, limit):
-    if path:
-        from pyarrow.parquet import ParquetFile
-
-        batches = ParquetFile(path).iter_batches(batch_size=limit, columns=["prompt", "answers"])
-        return next(batches).to_pylist()
-
-    from datasets import load_dataset
-
-    dataset = load_dataset("berkeley-nest/Nectar", split="train", streaming=True)
-    return list(dataset.take(limit))
-
-
-def prepare_examples(rows, tokenizer):
-    examples = []
-    for row in rows:
-        prompt = row["prompt"].rstrip()
-        answer = min(row["answers"], key=lambda item: item["rank"])["answer"]
-        prompt_ids = tokenizer.encode(prompt, verbose=False)[-96:]
-        answer_ids = tokenizer.encode(" " + answer.strip(), verbose=False)[:95]
-        tokens = prompt_ids + answer_ids + [tokenizer.eos_token_id]
-        # I compute cross-entropy on the ranked answer tokens only.
-        labels = [-100] * len(prompt_ids) + tokens[len(prompt_ids):]
-        examples.append((prompt, tokens, labels))
-    return examples
-
-
-def collate(examples, eos):
-    length = max(len(tokens) for _, tokens, _ in examples)
-    ids, masks, labels = [], [], []
-    for _, tokens, target in examples:
-        padding = length - len(tokens)
-        ids.append(tokens + [eos] * padding)
-        masks.append([1] * len(tokens) + [0] * padding)
-        labels.append(target + [-100] * padding)
-    return {key: torch.tensor(value) for key, value in
-            zip(("input_ids", "attention_mask", "labels"), (ids, masks, labels))}
-
-
-def supervised_epoch(model, loader, device, optimizer=None):
-    losses = []
-    model.train(optimizer is not None)
-    for batch in loader:
-        batch = {key: value.to(device) for key, value in batch.items()}
-        with torch.set_grad_enabled(optimizer is not None):
-            loss = model(**batch, use_cache=False).loss
-            if optimizer is not None:
-                optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                optimizer.step()
-        losses.append(loss.item())
-    return sum(losses) / len(losses)
-
-
-@torch.no_grad()
-def rollout(model, tokenizer, prompt, device, length, sample):
-    inputs = tokenizer(prompt, return_tensors="pt", truncation=True,
-                       max_length=96).to(device)
-    tokens = generate_tokens(model, tokenizer, inputs, length, sample)
-    start = inputs.input_ids.size(1)
-    answer = tokenizer.decode(tokens[0, start:], skip_special_tokens=True).strip()
-    return tokens, start, answer
-
-
-def policy_step(model, tokenizer, prompts, device, optimizer):
-    # I end the RL episode after the first token because the format only constrains the opening.
-    # The same policy scores the sampled token with gradients enabled.
-    model.eval()
-    optimizer.zero_grad(set_to_none=True)
-    rewards = []
-    for question, expected in prompts:
-        prompt = question_prompt(question)
-        tokens, start, answer = rollout(model, tokenizer, prompt, device, 1, True)
-        reward = float(answer == expected)
+def policy_step(model, prompt, target, optimizer, batch_size):
+    context = prompt.repeat(batch_size, 1)
+    log_probs, rewards = [], []
+    # I sample each opening word from the policy and reward the correct word at its position.
+    for position in range(len(target) + 2):
+        distribution = Categorical(logits=next_logits(model, context))
+        action = distribution.sample()
+        log_probs.append(distribution.log_prob(action))
+        if position < len(target):
+            reward = (action == target[position]).float()
+        elif position == len(target) + 1:
+            # I discourage repeating the complete opening in the next two positions.
+            repeat = (context[:, -1] == target[0]) & (action == target[1])
+            reward = -repeat.float()
+        else:
+            reward = torch.zeros_like(action, dtype=torch.float32)
         rewards.append(reward)
-        if reward == 0:
-            continue
+        context = torch.cat((context, action[:, None]), dim=1)
 
-        logits = model(tokens, use_cache=False).logits[:, start - 1:-1]
-        actions = tokens[:, start:]
-        log_probs = -F.cross_entropy(
-            logits.reshape(-1, logits.size(-1)), actions.reshape(-1), reduction="sum"
-        )
-        # I weight the log probability of each generated action by its episode return.
-        (-log_probs * reward / len(prompts)).backward()
+    reward = torch.stack(rewards, dim=1)
+    returns = reward.flip(1).cumsum(1).flip(1)
+    # I subtract the batch-average return at each position before the policy-gradient update.
+    advantage = returns - returns.mean(dim=0, keepdim=True)
+    loss = -(torch.stack(log_probs, dim=1) * advantage).mean()
+    optimizer.zero_grad(set_to_none=True)
+    loss.backward()
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
     optimizer.step()
-    return sum(rewards) / len(rewards)
+    return reward.sum(dim=1).mean().item(), reward[:, :len(target)].all(dim=1).float().mean().item()
 
 
-def evaluate(model, tokenizer, device, length):
-    model.eval()
-    results = []
-    for question, expected in TEST_QUESTIONS:
-        _, _, answer = rollout(model, tokenizer, question_prompt(question), device, length, False)
-        results.append({
-            "question": question, "expected": expected, "answer": answer,
-            "format_pass": follows_format(answer),
-            "correct": answer.split(maxsplit=1)[0].rstrip(".,!?") == expected if answer else False,
-        })
-    return {
-        "format_passes": sum(row["format_pass"] for row in results),
-        "correct_answers": sum(row["correct"] for row in results),
-        "examples": results,
-    }
+def evaluate(model, vocabulary):
+    examples = []
+    for prompt in TEST_PROMPTS:
+        answer = generate(model, vocabulary, prompt, 12)
+        examples.append({"prompt": prompt, "output": answer,
+                         "format_pass": tuple(answer.split()[:len(PREFIX)]) == PREFIX})
+    return {"format_passes": sum(row["format_pass"] for row in examples), "examples": examples}
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--base-model", default=MODEL_ID)
-    parser.add_argument("--nectar-parquet", type=Path)
-    parser.add_argument("--output", type=Path, default=Path("data/assignment5"))
-    parser.add_argument("--examples", type=int, default=96)
-    parser.add_argument("--batch-size", type=int, default=4)
-    parser.add_argument("--rl-steps", type=int, default=24)
-    parser.add_argument("--length", type=int, default=1)
+    parser.add_argument("--steps", type=int, default=100)
+    parser.add_argument("--batch-size", type=int, default=64)
     args = parser.parse_args()
-    if args.examples < 8 or min(args.batch_size, args.rl_steps, args.length) < 1:
-        parser.error("Use at least eight examples and positive training settings.")
-
+    if args.steps < 1 or args.batch_size < 2:
+        parser.error("Use positive steps and a batch size of at least two.")
     torch.manual_seed(42)
-    torch.set_num_threads(min(torch.get_num_threads(), 4))
+    torch.set_num_threads(4)
     device = "cuda" if torch.cuda.is_available() else "cpu"
-    tokenizer = AutoTokenizer.from_pretrained(args.base_model, truncation_side="left")
-    rows = load_rows(args.nectar_parquet, args.examples)
-    if len(rows) < args.examples:
-        raise ValueError(f"Requested {args.examples} Nectar rows and received {len(rows)}")
-    examples = prepare_examples(rows, tokenizer)
-    split = len(examples) * 9 // 10
-    train, test = examples[:split], examples[split:]
-    def collate_answers(batch):
-        return collate(batch, tokenizer.eos_token_id)
+    model, vocabulary = load_checkpoint("base", device)
+    before = evaluate(model, vocabulary)
+    target = torch.tensor([vocabulary[word] for word in PREFIX], device=device)
+    optimizer = torch.optim.Adam(model.parameters(), lr=1e-4)
+    history = []
+    # I score the opening and the next two words. Later words are generated freely.
+    for index in range(args.steps):
+        question = TRAIN_PROMPTS[index % len(TRAIN_PROMPTS)]
+        prompt = torch.tensor([encode_prompt(question, vocabulary)], device=device)
+        reward, pass_rate = policy_step(model, prompt, target, optimizer, args.batch_size)
+        if index == 0 or (index + 1) % 25 == 0 or index + 1 == args.steps:
+            record = {"step": index + 1, "mean_reward": reward, "batch_format_rate": pass_rate}
+            history.append(record)
+            print(record, flush=True)
 
-    train_loader = DataLoader(train, batch_size=args.batch_size, shuffle=True,
-                              collate_fn=collate_answers)
-    test_loader = DataLoader(test, batch_size=args.batch_size, collate_fn=collate_answers)
-    model = AutoModelForCausalLM.from_pretrained(args.base_model).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=5e-5, foreach=False)
-    print(f"Module 9 fine-tuning on {device} with {len(train)} training examples", flush=True)
-    train_loss = supervised_epoch(model, train_loader, device, optimizer)
-    test_loss = supervised_epoch(model, test_loader, device)
-    del optimizer
-
-    before = evaluate(model, tokenizer, device, args.length)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=8e-6, foreach=False)
-    rewards = []
-    print(f"Module 9 train loss: {train_loss:.4f}; held-out loss: {test_loss:.4f}", flush=True)
-    for step in range(args.rl_steps):
-        indices = torch.randint(len(TRAIN_QUESTIONS), (args.batch_size,)).tolist()
-        prompts = [TRAIN_QUESTIONS[index] for index in indices]
-        rewards.append(policy_step(model, tokenizer, prompts, device, optimizer))
-        print(f"RL batch {step + 1}/{args.rl_steps}: mean reward {rewards[-1]:.3f}", flush=True)
-
-    # I save the learned weights and tokenizer together for local Docker inference.
-    del optimizer
-    model.to(device="cpu", dtype=torch.float16)
-    model.save_pretrained(args.output / "rl")
-    tokenizer.save_pretrained(args.output / "rl")
-    model.float().to(device)
-    after = evaluate(model, tokenizer, device, args.length)
-    report = {
-        "training_examples": len(train), "held_out_examples": len(test),
-        "batch_size": args.batch_size, "max_new_tokens": args.length,
-        "module9_train_loss": train_loss, "module9_held_out_loss": test_loss,
-        "rl_mean_rewards": rewards, "before_rl": before, "after_rl": after,
-    }
-    (args.output / "results.json").write_text(json.dumps(report, indent=2) + "\n")
-    print(json.dumps(report, indent=2), flush=True)
+    after = evaluate(model, vocabulary)
+    torch.save(model.cpu().state_dict(), MODEL_DIR / "assignment5_rl.pth")
+    report = {"prefix": " ".join(PREFIX), "steps": args.steps, "history": history,
+              "before_rl": before, "after_rl": after}
+    Path("results").mkdir(exist_ok=True)
+    Path("results/assignment5_rl.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"Held-out format passes: {before['format_passes']}/{len(TEST_PROMPTS)} before, "
+          f"{after['format_passes']}/{len(TEST_PROMPTS)} after", flush=True)
 
 
 if __name__ == "__main__":

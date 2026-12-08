@@ -1,35 +1,36 @@
-# Assignment 5 — Reinforcement learning for GPT-2
+# Assignment 5 — Reinforcement learning with Practical GPT
 
-I followed the Module 9 Class Activity by fine-tuning `openai-community/gpt2` for question answering on a small subset of `berkeley-nest/Nectar`. For each prompt, I took the highest-ranked answer and used next-token cross-entropy on the answer tokens. I used the first 86 records for training and the next 10 for held-out loss.
+I used the word-level GPT from the Practical GPT notebook. The model has one causal Transformer block, a 10,000-word vocabulary, and a 30-word context window. I trained it to predict the next word in *The Count of Monte Cristo* and held out the last 5% of the corpus for validation.
 
-Starting from those weights, I adapted the language RL practical's policy-gradient update. I used yes/no questions and chose a format where the response begins with the word Yes or No. Each RL episode samples the first token and returns 1 for the expected Yes or No and 0 otherwise. I weight the sampled action's log probability by that return. The API defaults to one generated token for a concise Yes or No answer and returns the decoded model output directly.
+I then used policy gradient to train the model to start a continuation with `in the`. The state is the prompt plus the words sampled so far. Each action is a word sampled from the model. I award one point for the correct word at each opening position and subtract a point if the complete opening is repeated in the next two positions. I use reward-to-go with a batch-average baseline. After those positions, the continuation is generated freely.
 
-## Run inference with Docker
+## Run the API
 
-From the extracted submission folder, where `data/assignment5/rl` contains the model and tokenizer:
+The trained checkpoint and vocabulary are included in `app/models/`. From the repository root, build and start the server:
 
 ```bash
 docker build -t sps-genai-a5 .
-docker run --rm -p 8000:80 --mount "type=bind,source=${PWD}/data/assignment5/rl,target=/code/data/assignment5/rl,readonly" sps-genai-a5
+docker run --rm -p 8000:80 sps-genai-a5
 ```
 
-Query the new endpoint, or try it at `http://localhost:8000/docs`. The `start_word` field carries the full question and `length` is the maximum number of new tokens.
+Query the endpoint, or open `http://localhost:8000/docs`:
 
 ```bash
-curl --fail-with-body -X POST http://localhost:8000/generate_with_llm \
+curl --fail-with-body http://localhost:8000/generate_with_llm \
   -H 'Content-Type: application/json' \
-  -d '{"start_word":"Is Rome the capital of Italy?","length":1}'
+  -d '{"start_word":"Where is Marseille?","length":12}'
 ```
+
+The endpoint returns only the generated continuation. The notebook model learns from a novel, so the evaluation measures opening format and does not score question-answering accuracy.
 
 ## Reproduce training
 
 ```bash
-uv run --frozen --with datasets==3.6.0 python train_assignment5.py
+uv run --frozen python train_practical_gpt.py
+uv run --frozen python train_assignment5.py
 ```
 
-The command performs both Module 9 fine-tuning and RL post-training, then saves the checkpoint under `data/assignment5/rl`. It downloads GPT-2 and streams the Nectar training split. If streaming is unavailable, download the [Nectar training parquet](https://huggingface.co/api/datasets/berkeley-nest/Nectar/parquet/default/train/0.parquet) and pass `--nectar-parquet /path/to/nectar.parquet` to the same command. The script selects CUDA when available, and otherwise uses CPU.
-
-The submitted evaluation JSON records held-out cross-entropy, RL batch rewards and six evaluation prompts with the same generation settings before and after RL. The report gives separate totals for format and answer correctness on these six examples. The theory PDF shows the derivations for both questions.
+The first script trains the base model and saves the vocabulary. The second loads that checkpoint and applies policy-gradient updates. The two JSON files in `results/` record the validation loss, RL rewards, and the same six held-out prompts before and after RL.
 
 # Assignment 4: CIFAR-10 Energy and Diffusion Models
 

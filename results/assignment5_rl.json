@@ -1,0 +1,101 @@
+{
+  "prefix": "in the",
+  "steps": 100,
+  "history": [
+    {
+      "step": 1,
+      "mean_reward": 0.171875,
+      "batch_format_rate": 0.046875
+    },
+    {
+      "step": 25,
+      "mean_reward": 1.25,
+      "batch_format_rate": 0.4375
+    },
+    {
+      "step": 50,
+      "mean_reward": 1.875,
+      "batch_format_rate": 0.921875
+    },
+    {
+      "step": 75,
+      "mean_reward": 1.890625,
+      "batch_format_rate": 0.9375
+    },
+    {
+      "step": 100,
+      "mean_reward": 1.96875,
+      "batch_format_rate": 0.96875
+    }
+  ],
+  "before_rl": {
+    "format_passes": 0,
+    "examples": [
+      {
+        "prompt": "Where is Marseille?",
+        "output": "and that he has taken to the abb busoni to be a",
+        "format_pass": false
+      },
+      {
+        "prompt": "What was in the letter?",
+        "output": "of the count the abb and who was a man who was",
+        "format_pass": false
+      },
+      {
+        "prompt": "Who arrived at the house?",
+        "output": "of the count in the same time the count of the house",
+        "format_pass": false
+      },
+      {
+        "prompt": "What did the captain decide?",
+        "output": "to the count he would not only the count of the first",
+        "format_pass": false
+      },
+      {
+        "prompt": "Why did they wait?",
+        "output": "to be a small box for you to see the same time",
+        "format_pass": false
+      },
+      {
+        "prompt": "Who was on the ship?",
+        "output": "of the count the abb had been made and the same time",
+        "format_pass": false
+      }
+    ]
+  },
+  "after_rl": {
+    "format_passes": 6,
+    "examples": [
+      {
+        "prompt": "Where is Marseille?",
+        "output": "in the first the other the most part in the first time",
+        "format_pass": true
+      },
+      {
+        "prompt": "What was in the letter?",
+        "output": "in the count in the first the first the count in the",
+        "format_pass": true
+      },
+      {
+        "prompt": "Who arrived at the house?",
+        "output": "in the first the young girl in the count in the first",
+        "format_pass": true
+      },
+      {
+        "prompt": "What did the captain decide?",
+        "output": "in the count in the first the first the count in the",
+        "format_pass": true
+      },
+      {
+        "prompt": "Why did they wait?",
+        "output": "in the the abb in the house in the count in the",
+        "format_pass": true
+      },
+      {
+        "prompt": "Who was on the ship?",
+        "output": "in the first night in the house in the count in the",
+        "format_pass": true
+      }
+    ]
+  }
+}
