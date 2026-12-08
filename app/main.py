@@ -2,10 +2,11 @@ import spacy
 from io import BytesIO
 
 from fastapi import FastAPI, File, HTTPException, UploadFile, Query, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from PIL import Image, UnidentifiedImageError
 from app.bigram_model import BigramModel
 from app.cnn_model import load_classifier, predict_image
+from app.llm import generate_answer
 
 app = FastAPI()
 
@@ -126,3 +127,20 @@ def generate_diffusion(num_samples: int = Query(default=10, ge=1, le=25),
                        steps: int = Query(default=100, ge=1, le=1000)):
     model = get_image_model('diffusion')
     return image_response(model.generate(num_samples, steps, image_size=32))
+
+
+# Assignment 5: Generate an answer with the RL-post-trained GPT-2.
+
+
+class LLMRequest(BaseModel):
+    start_word: str = Field(min_length=1, max_length=2000, pattern=r"\S")
+    length: int = Field(default=1, ge=1, le=128)
+
+
+@app.post("/generate_with_llm")
+def generate_with_llm(request: LLMRequest):
+    try:
+        answer = generate_answer(request.start_word, request.length)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return {"generated_text": answer}

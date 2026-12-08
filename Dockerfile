@@ -9,5 +9,5 @@ WORKDIR /code
 COPY pyproject.toml uv.lock /code/
 RUN uv sync --frozen
 COPY ./app /code/app
-CMD ["uv", "run", "fastapi", "run", "app/main.py", "--port", "80"]
+CMD ["uv", "run", "--frozen", "fastapi", "run", "app/main.py", "--port", "80"]
 

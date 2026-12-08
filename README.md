@@ -1,3 +1,36 @@
+# Assignment 5 — Reinforcement learning for GPT-2
+
+I followed the Module 9 Class Activity by fine-tuning `openai-community/gpt2` for question answering on a small subset of `berkeley-nest/Nectar`. For each prompt, I took the highest-ranked answer and used next-token cross-entropy on the answer tokens. I used the first 86 records for training and the next 10 for held-out loss.
+
+Starting from those weights, I adapted the language RL practical's policy-gradient update. I used yes/no questions and chose a format where the response begins with the word Yes or No. Each RL episode samples the first token and returns 1 for the expected Yes or No and 0 otherwise. I weight the sampled action's log probability by that return. The API defaults to one generated token for a concise Yes or No answer and returns the decoded model output directly.
+
+## Run inference with Docker
+
+From the extracted submission folder, where `data/assignment5/rl` contains the model and tokenizer:
+
+```bash
+docker build -t sps-genai-a5 .
+docker run --rm -p 8000:80 --mount "type=bind,source=${PWD}/data/assignment5/rl,target=/code/data/assignment5/rl,readonly" sps-genai-a5
+```
+
+Query the new endpoint, or try it at `http://localhost:8000/docs`. The `start_word` field carries the full question and `length` is the maximum number of new tokens.
+
+```bash
+curl --fail-with-body -X POST http://localhost:8000/generate_with_llm \
+  -H 'Content-Type: application/json' \
+  -d '{"start_word":"Is Rome the capital of Italy?","length":1}'
+```
+
+## Reproduce training
+
+```bash
+uv run --frozen --with datasets==3.6.0 python train_assignment5.py
+```
+
+The command performs both Module 9 fine-tuning and RL post-training, then saves the checkpoint under `data/assignment5/rl`. It downloads GPT-2 and streams the Nectar training split. If streaming is unavailable, download the [Nectar training parquet](https://huggingface.co/api/datasets/berkeley-nest/Nectar/parquet/default/train/0.parquet) and pass `--nectar-parquet /path/to/nectar.parquet` to the same command. The script selects CUDA when available, and otherwise uses CPU.
+
+The submitted evaluation JSON records held-out cross-entropy, RL batch rewards and six evaluation prompts with the same generation settings before and after RL. The report gives separate totals for format and answer correctness on these six examples. The theory PDF shows the derivations for both questions.
+
 # Assignment 4: CIFAR-10 Energy and Diffusion Models
 
 I extended my existing FastAPI application with energy-based and diffusion

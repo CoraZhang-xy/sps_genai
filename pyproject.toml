@@ -10,6 +10,7 @@ dependencies = [
     "torchvision>=0.20,<0.21",
     "pillow>=10,<12",
     "python-multipart>=0.0.9",
+    "transformers==4.48.3",
 ]
 
 [tool.uv.sources]
